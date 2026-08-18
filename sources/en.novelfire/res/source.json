@@ -2,7 +2,7 @@
 	"info": {
 		"id": "en.novelfire",
 		"name": "Novel Fire",
-		"version": 1,
+		"version": 4,
 		"url": "https://novelfire.net",
 		"contentRating": 1,
 		"languages": [
@@ -11,6 +11,10 @@
 		"minAppVersion": "0.8.3"
 	},
 	"listings": [
+		{
+			"id": "popular",
+			"name": "Popular"
+		},
 		{
 			"id": "latest",
 			"name": "Latest Updates"

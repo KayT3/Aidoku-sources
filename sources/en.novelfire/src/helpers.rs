@@ -1,6 +1,6 @@
 use crate::BASE_URL;
 use aidoku::{
-	Chapter, ContentRating, Manga, MangaStatus, Result,
+	Chapter, ContentRating, FilterValue, Manga, MangaStatus, Result,
 	alloc::{String, Vec, string::ToString},
 	helpers::uri::QueryParameters,
 	imports::{
@@ -10,6 +10,34 @@ use aidoku::{
 	},
 	prelude::*,
 };
+use serde::Deserialize;
+
+/// Matches the order of the sort filter options.
+const SORT_IDS: &[&str] = &[
+	"date",
+	"rank-top",
+	"rating-score-top",
+	"review",
+	"comment",
+	"bookmark",
+	"today-view",
+	"monthly-view",
+	"total-view",
+	"chapter-count-most",
+	"abc",
+	"cba",
+];
+
+#[derive(Deserialize)]
+pub struct Tag {
+	pub id: i32,
+	pub name: String,
+}
+
+#[derive(Deserialize)]
+struct TagsResponse {
+	data: Vec<Tag>,
+}
 
 pub fn request_html(url: &str) -> Result<Document> {
 	Ok(Request::get(url)?.html()?)
@@ -29,6 +57,71 @@ pub fn build_chapter_list_url(manga_key: &str) -> String {
 
 pub fn build_listing_url(sort: &str, status: &str, page: i32) -> String {
 	format!("{BASE_URL}/genre-all/sort-{sort}/status-{status}/all-novel?page={page}")
+}
+
+/// Builds a url for the site's advanced search.
+///
+/// Every one of the scalar parameters has to be present or the endpoint
+/// returns no results at all, so each one falls back to the site's default.
+pub fn build_adv_search_url(filters: Vec<FilterValue>, page: i32) -> String {
+	let mut sort = "date".to_string();
+	let mut ctgcon = "and".to_string();
+	let mut tagcon = "and".to_string();
+	let mut totalchapter = "0".to_string();
+	let mut ratcon = "min".to_string();
+	let mut rating = "0".to_string();
+	let mut status = "-1".to_string();
+
+	// selected genres and tags are repeated array parameters
+	let mut qs = QueryParameters::new();
+	for filter in filters {
+		match filter {
+			FilterValue::Sort { index, .. } => {
+				if let Some(id) = SORT_IDS.get(index as usize) {
+					sort = (*id).to_string();
+				}
+			}
+			FilterValue::Select { id, value } => match id.as_str() {
+				"ctgcon" => ctgcon = value,
+				"tagcon" => tagcon = value,
+				"totalchapter" => totalchapter = value,
+				"ratcon" => ratcon = value,
+				"rating" => rating = value,
+				"status" => status = value,
+				_ => {}
+			},
+			FilterValue::MultiSelect {
+				id,
+				included,
+				excluded,
+			} => {
+				for value in &included {
+					qs.push(&format!("{id}[]"), Some(value));
+				}
+				for value in &excluded {
+					qs.push(&format!("{id}_excluded[]"), Some(value));
+				}
+			}
+			_ => {}
+		}
+	}
+
+	qs.push("ctgcon", Some(&ctgcon));
+	qs.push("tagcon", Some(&tagcon));
+	qs.push("totalchapter", Some(&totalchapter));
+	qs.push("ratcon", Some(&ratcon));
+	qs.push("rating", Some(&rating));
+	qs.push("status", Some(&status));
+	qs.push("sort", Some(&sort));
+	qs.push("page", Some(&page.to_string()));
+	format!("{BASE_URL}/search-adv?{qs}")
+}
+
+/// Fetches every tag the site knows about. Passing no search term returns the
+/// full list, which the site's own autocomplete pages through.
+pub fn fetch_tags() -> Result<Vec<Tag>> {
+	let mut response = Request::get(format!("{BASE_URL}/ajax/getTags"))?.send()?;
+	Ok(response.get_json::<TagsResponse>()?.data)
 }
 
 pub fn build_search_url(query: &str, page: i32) -> String {
@@ -80,7 +173,13 @@ fn parse_list_item(item: &Element) -> Option<Manga> {
 	let a = item.select_first("a")?;
 	let href = a.attr("abs:href")?;
 	let (key, _) = parse_novel_and_chapter(&href)?;
-	let title = a.attr("title")?;
+	// listing pages carry the title as an attribute, advanced search results
+	// only have the heading
+	let title = a.attr("title").or_else(|| {
+		item.select_first("h4.novel-title")
+			.and_then(|el| el.text())
+			.map(|text| text.trim().into())
+	})?;
 	let cover = item
 		.select_first("img")
 		.and_then(|img| img.attr("abs:data-src").or_else(|| img.attr("abs:src")));
@@ -97,12 +196,13 @@ pub fn parse_list_results(html: &Document) -> (Vec<Manga>, bool) {
 	let Some(items) = html.select("ul.novel-list li") else {
 		return (Vec::new(), false);
 	};
-	let count = items.size();
 	let entries = items
 		.into_iter()
 		.filter_map(|item| parse_list_item(&item))
 		.collect();
-	(entries, count >= 24)
+	// every paginated page on the site links the next one
+	let has_next_page = html.select_first("a[rel=next]").is_some();
+	(entries, has_next_page)
 }
 
 fn parse_status(info: &Element) -> MangaStatus {

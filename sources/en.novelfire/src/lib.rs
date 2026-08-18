@@ -1,7 +1,7 @@
 #![no_std]
 use aidoku::{
-	Chapter, DeepLinkHandler, DeepLinkResult, FilterValue, Listing, ListingProvider, Manga,
-	MangaPageResult, Page, PageContent, Result, Source,
+	Chapter, DeepLinkHandler, DeepLinkResult, DynamicFilters, Filter, FilterKind, FilterValue,
+	Listing, ListingProvider, Manga, MangaPageResult, Page, PageContent, Result, Source,
 	alloc::{String, Vec, string::ToString, vec},
 	imports::std::send_partial_result,
 	prelude::*,
@@ -10,14 +10,12 @@ use aidoku::{
 mod helpers;
 
 use helpers::{
-	build_chapter_list_url, build_chapter_url, build_listing_url, build_novel_url,
-	build_search_url, extract_chapter_text, fetch_all_chapters, fill_manga_details,
-	parse_list_results, parse_novel_and_chapter, request_html,
+	build_adv_search_url, build_chapter_list_url, build_chapter_url, build_listing_url,
+	build_novel_url, build_search_url, extract_chapter_text, fetch_all_chapters, fetch_tags,
+	fill_manga_details, parse_list_results, parse_novel_and_chapter, request_html,
 };
 
 pub const BASE_URL: &str = "https://novelfire.net";
-
-const SORT_IDS: &[&str] = &["popular", "latest-release"];
 
 struct NovelFire;
 
@@ -32,33 +30,11 @@ impl Source for NovelFire {
 		page: i32,
 		filters: Vec<FilterValue>,
 	) -> Result<MangaPageResult> {
-		if let Some(query) = query.filter(|q| !q.is_empty()) {
-			let url = build_search_url(&query, page);
-			let html = request_html(&url)?;
-			let (entries, has_next_page) = parse_list_results(&html);
-			return Ok(MangaPageResult {
-				entries,
-				has_next_page,
-			});
-		}
-
-		let mut sort = "popular".to_string();
-		let mut status = "all".to_string();
-		for filter in filters {
-			match filter {
-				FilterValue::Sort { index, .. } => {
-					if let Some(s) = SORT_IDS.get(index as usize) {
-						sort = (*s).to_string();
-					}
-				}
-				FilterValue::Select { id, value } if id == "status" => {
-					status = value;
-				}
-				_ => {}
-			}
-		}
-
-		let url = build_listing_url(&sort, &status, page);
+		// the site can search by title or filter, but not both at once
+		let url = match query.filter(|query| !query.is_empty()) {
+			Some(query) => build_search_url(&query, page),
+			None => build_adv_search_url(filters, page),
+		};
 		let html = request_html(&url)?;
 		let (entries, has_next_page) = parse_list_results(&html);
 		Ok(MangaPageResult {
@@ -118,6 +94,32 @@ impl ListingProvider for NovelFire {
 	}
 }
 
+impl DynamicFilters for NovelFire {
+	/// The site has over a thousand tags, served by an autocomplete endpoint
+	/// rather than rendered into the search page, so they're fetched live.
+	fn get_dynamic_filters(&self) -> Result<Vec<Filter>> {
+		let tags = fetch_tags()?;
+		let (options, ids) = tags
+			.into_iter()
+			.map(|tag| (tag.name.into(), tag.id.to_string().into()))
+			.unzip();
+		Ok(vec![Filter {
+			id: "tags".into(),
+			title: Some("Tags".into()),
+			hide_from_header: None,
+			kind: FilterKind::MultiSelect {
+				is_genre: false,
+				can_exclude: true,
+				uses_tag_style: true,
+				options,
+				ids: Some(ids),
+				default_included: None,
+				default_excluded: None,
+			},
+		}])
+	}
+}
+
 impl DeepLinkHandler for NovelFire {
 	fn handle_deep_link(&self, url: String) -> Result<Option<DeepLinkResult>> {
 		let Some((slug, chapter_key)) = parse_novel_and_chapter(&url) else {
@@ -134,7 +136,7 @@ impl DeepLinkHandler for NovelFire {
 	}
 }
 
-register_source!(NovelFire, ListingProvider, DeepLinkHandler);
+register_source!(NovelFire, ListingProvider, DynamicFilters, DeepLinkHandler);
 
 #[cfg(test)]
 mod tests {
@@ -154,6 +156,87 @@ mod tests {
 				.iter()
 				.any(|m| m.title.to_ascii_lowercase().contains("shadow slave")),
 			"expected 'Shadow Slave' in results"
+		);
+	}
+
+	#[aidoku_test]
+	fn advanced_search_filters_by_genre() {
+		let source = NovelFire;
+		// Yaoi, which no unfiltered listing would be full of
+		let filters = vec![FilterValue::MultiSelect {
+			id: "categories".into(),
+			included: vec!["14".into()],
+			excluded: Vec::new(),
+		}];
+		let result = source
+			.get_search_manga_list(None, 1, filters)
+			.expect("filtered search failed");
+		assert!(!result.entries.is_empty(), "expected filtered results");
+		assert!(result.has_next_page, "expected more than one page");
+
+		let unfiltered = source
+			.get_search_manga_list(None, 1, Vec::new())
+			.expect("unfiltered search failed");
+		assert_ne!(
+			result.entries[0].key, unfiltered.entries[0].key,
+			"genre filter doesn't appear to have been applied"
+		);
+	}
+
+	#[aidoku_test]
+	fn advanced_search_filters_by_tag() {
+		let source = NovelFire;
+		// tag ids come from the dynamic filter, 95 is Cultivation
+		let filters = vec![FilterValue::MultiSelect {
+			id: "tags".into(),
+			included: vec!["95".into()],
+			excluded: Vec::new(),
+		}];
+		let result = source
+			.get_search_manga_list(None, 1, filters)
+			.expect("tag search failed");
+		assert!(!result.entries.is_empty(), "expected tagged results");
+	}
+
+	#[aidoku_test]
+	fn dynamic_tag_filter_is_populated() {
+		let source = NovelFire;
+		let filters = source
+			.get_dynamic_filters()
+			.expect("failed to fetch dynamic filters");
+		assert_eq!(filters.len(), 1);
+		match &filters[0].kind {
+			FilterKind::MultiSelect { options, ids, .. } => {
+				let ids = ids.as_ref().expect("tag filter is missing ids");
+				assert_eq!(options.len(), ids.len());
+				assert!(options.len() > 1000, "expected the full tag list");
+				assert!(ids.iter().all(|id| id.parse::<i32>().is_ok()));
+			}
+			_ => panic!("expected a multi-select filter"),
+		}
+	}
+
+	#[aidoku_test]
+	fn listings_return_distinct_results() {
+		let source = NovelFire;
+		let listing = |id: &str| {
+			source
+				.get_manga_list(
+					Listing {
+						id: id.into(),
+						..Default::default()
+					},
+					1,
+				)
+				.unwrap_or_else(|_| panic!("{id} listing failed"))
+		};
+		let popular = listing("popular");
+		let latest = listing("latest");
+		assert!(!popular.entries.is_empty(), "expected popular results");
+		assert!(!latest.entries.is_empty(), "expected latest results");
+		assert_ne!(
+			popular.entries[0].key, latest.entries[0].key,
+			"popular and latest listings look identical"
 		);
 	}
 

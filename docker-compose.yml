@@ -1,0 +1,11 @@
+services:
+  sources:
+    build:
+      context: .
+      args:
+        # space separated source ids to build, leave empty for every source
+        SOURCES: "${SOURCES:-}"
+        LIST_NAME: "${LIST_NAME:-Aidoku Local Sources}"
+    ports:
+      - "${PORT:-8080}:80"
+    restart: unless-stopped

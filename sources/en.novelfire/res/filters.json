@@ -5,17 +5,190 @@
 		"title": "Sort",
 		"canAscend": false,
 		"options": [
-			"Popular",
-			"Latest Release"
-		],
-		"ids": [
-			"popular",
-			"latest-release"
+			"Last Updated",
+			"Rank (Top)",
+			"Rating Score (Top)",
+			"Review Count",
+			"Comment Count",
+			"Bookmark Count",
+			"Today Views",
+			"Monthly Views",
+			"Total Views",
+			"Chapter Count",
+			"Title (A-Z)",
+			"Title (Z-A)"
 		],
 		"default": {
 			"index": 0,
 			"ascending": false
 		}
+	},
+	{
+		"type": "multi-select",
+		"id": "categories",
+		"title": "Genres",
+		"isGenre": true,
+		"canExclude": false,
+		"options": [
+			"Action",
+			"Adult",
+			"Adventure",
+			"Anime",
+			"Arts",
+			"Comedy",
+			"Drama",
+			"Eastern",
+			"Ecchi",
+			"Fan-fiction",
+			"Fantasy",
+			"Game",
+			"Gender Bender",
+			"Harem",
+			"Historical",
+			"Horror",
+			"Isekai",
+			"Josei",
+			"Lgbt+",
+			"Magic",
+			"Magical realism",
+			"Manhua",
+			"Martial Arts",
+			"Mature",
+			"Mecha",
+			"Military",
+			"Modern life",
+			"Movies",
+			"Mystery",
+			"Other",
+			"Psychological",
+			"Realistic fiction",
+			"Reincarnation",
+			"Romance",
+			"School Life",
+			"Sci-fi",
+			"Seinen",
+			"Shoujo",
+			"Shoujo ai",
+			"Shounen",
+			"Shounen Ai",
+			"Slice of Life",
+			"Smut",
+			"Sports",
+			"Supernatural",
+			"System",
+			"Tragedy",
+			"Urban",
+			"Urban life",
+			"Video games",
+			"War",
+			"Wuxia",
+			"Xianxia",
+			"Xuanhuan",
+			"Yaoi",
+			"Yuri"
+		],
+		"ids": [
+			"3",
+			"28",
+			"4",
+			"46",
+			"47",
+			"5",
+			"24",
+			"44",
+			"26",
+			"48",
+			"6",
+			"19",
+			"25",
+			"7",
+			"12",
+			"37",
+			"49",
+			"2",
+			"45",
+			"50",
+			"51",
+			"52",
+			"15",
+			"8",
+			"34",
+			"53",
+			"54",
+			"55",
+			"16",
+			"64",
+			"9",
+			"56",
+			"43",
+			"1",
+			"21",
+			"20",
+			"10",
+			"38",
+			"57",
+			"17",
+			"39",
+			"13",
+			"29",
+			"42",
+			"18",
+			"58",
+			"32",
+			"63",
+			"59",
+			"60",
+			"61",
+			"31",
+			"23",
+			"22",
+			"14",
+			"62"
+		]
+	},
+	{
+		"type": "select",
+		"id": "ctgcon",
+		"title": "Genre Match",
+		"options": [
+			"Match all selected",
+			"Match any selected",
+			"Exclude selected"
+		],
+		"ids": [
+			"and",
+			"or",
+			"exclude"
+		]
+	},
+	{
+		"type": "select",
+		"id": "tagcon",
+		"title": "Tag Match",
+		"options": [
+			"Match all selected",
+			"Match any selected"
+		],
+		"ids": [
+			"and",
+			"or"
+		]
+	},
+	{
+		"type": "multi-select",
+		"id": "country_id",
+		"title": "Origin",
+		"canExclude": false,
+		"options": [
+			"Chinese Novel",
+			"Japanese Novel",
+			"English Novel"
+		],
+		"ids": [
+			"1",
+			"3",
+			"4"
+		]
 	},
 	{
 		"type": "select",
@@ -27,9 +200,66 @@
 			"Completed"
 		],
 		"ids": [
-			"all",
-			"ongoing",
-			"completed"
+			"-1",
+			"0",
+			"1"
+		]
+	},
+	{
+		"type": "select",
+		"id": "totalchapter",
+		"title": "Chapter Count",
+		"options": [
+			"Any",
+			"Under 50",
+			"50-100",
+			"100-200",
+			"200-500",
+			"500-1000",
+			"Over 1000"
+		],
+		"ids": [
+			"0",
+			"1,49",
+			"50,100",
+			"100,200",
+			"200,500",
+			"500,1000",
+			"1001,1000000"
+		]
+	},
+	{
+		"type": "select",
+		"id": "rating",
+		"title": "Rating",
+		"options": [
+			"Any",
+			"1",
+			"2",
+			"3",
+			"4",
+			"5"
+		],
+		"ids": [
+			"0",
+			"1",
+			"2",
+			"3",
+			"4",
+			"5"
+		]
+	},
+	{
+		"type": "select",
+		"id": "ratcon",
+		"title": "Rating Condition",
+		"options": [
+			"At least",
+			"At most"
+		],
+		"ids": [
+			"min",
+			"max"
 		]
 	}
 ]

@@ -4,7 +4,7 @@ use aidoku::{
 	alloc::{String, Vec, string::ToString},
 	helpers::uri::QueryParameters,
 	imports::{
-		html::{Document, Element, Kind},
+		html::{Document, Element, Html, Kind},
 		net::Request,
 		std::parse_date,
 	},
@@ -12,31 +12,42 @@ use aidoku::{
 };
 use serde::Deserialize;
 
-/// Matches the order of the sort filter options.
+/// Maps the order of the sort filter options to the site's `order` parameter.
 const SORT_IDS: &[&str] = &[
-	"date",
-	"rank-top",
-	"rating-score-top",
-	"review",
-	"comment",
-	"bookmark",
-	"today-view",
-	"monthly-view",
-	"total-view",
-	"chapter-count-most",
-	"abc",
-	"cba",
+	"update",
+	"latest",
+	"popular",
+	"rating",
+	"title",
+	"titlereverse",
 ];
 
 #[derive(Deserialize)]
-pub struct Tag {
-	pub id: i32,
-	pub name: String,
+struct WpRendered {
+	rendered: String,
 }
 
 #[derive(Deserialize)]
-struct TagsResponse {
-	data: Vec<Tag>,
+struct WpPostContent {
+	content: WpRendered,
+}
+
+#[derive(Deserialize)]
+struct WpPostCategories {
+	categories: Vec<i64>,
+}
+
+#[derive(Deserialize)]
+struct WpCategory {
+	slug: String,
+}
+
+pub enum DeepLinkTarget {
+	Manga(String),
+	Chapter {
+		manga_key: Option<String>,
+		chapter_key: String,
+	},
 }
 
 pub fn request_html(url: &str) -> Result<Document> {
@@ -44,117 +55,166 @@ pub fn request_html(url: &str) -> Result<Document> {
 }
 
 pub fn build_novel_url(key: &str) -> String {
-	format!("{BASE_URL}/book/{key}")
+	format!("{BASE_URL}/novel/{key}/")
 }
 
-pub fn build_chapter_url(manga_key: &str, chapter_key: &str) -> String {
-	format!("{BASE_URL}/book/{manga_key}/{chapter_key}")
-}
-
-pub fn build_chapter_list_url(manga_key: &str) -> String {
-	format!("{BASE_URL}/book/{manga_key}/chapters?page1=&sort_by=desc")
-}
-
-pub fn build_listing_url(sort: &str, status: &str, page: i32) -> String {
-	format!("{BASE_URL}/genre-all/sort-{sort}/status-{status}/all-novel?page={page}")
-}
-
-/// Builds a url for the site's advanced search.
-///
-/// Every one of the scalar parameters has to be present or the endpoint
-/// returns no results at all, so each one falls back to the site's default.
-pub fn build_adv_search_url(filters: Vec<FilterValue>, page: i32) -> String {
-	let mut sort = "date".to_string();
-	let mut ctgcon = "and".to_string();
-	let mut tagcon = "and".to_string();
-	let mut totalchapter = "0".to_string();
-	let mut ratcon = "min".to_string();
-	let mut rating = "0".to_string();
-	let mut status = "-1".to_string();
-
-	// selected genres and tags are repeated array parameters
+pub fn build_listing_url(listing_id: &str, page: i32) -> String {
+	let order = match listing_id {
+		"latest" => "update",
+		_ => "popular",
+	};
 	let mut qs = QueryParameters::new();
+	qs.push("order", Some(order));
+	if page > 1 {
+		qs.push("page", Some(&page.to_string()));
+	}
+	format!("{BASE_URL}/novel/?{qs}")
+}
+
+/// Builds a search or filtered archive URL. The site combines a search term
+/// with archive filters on the search page, and paginates it under `/page/N/`.
+pub fn build_search_url(query: Option<&str>, filters: Vec<FilterValue>, page: i32) -> String {
+	let query = query.map(str::trim).filter(|query| !query.is_empty());
+
+	let mut qs = QueryParameters::new();
+	if let Some(query) = query {
+		qs.push("s", Some(query));
+	}
+
+	let mut order: Option<String> = None;
+	let mut status: Option<String> = None;
+
 	for filter in filters {
 		match filter {
 			FilterValue::Sort { index, .. } => {
 				if let Some(id) = SORT_IDS.get(index as usize) {
-					sort = (*id).to_string();
+					order = Some((*id).to_string());
 				}
 			}
-			FilterValue::Select { id, value } => match id.as_str() {
-				"ctgcon" => ctgcon = value,
-				"tagcon" => tagcon = value,
-				"totalchapter" => totalchapter = value,
-				"ratcon" => ratcon = value,
-				"rating" => rating = value,
-				"status" => status = value,
-				_ => {}
-			},
-			FilterValue::MultiSelect {
-				id,
-				included,
-				excluded,
-			} => {
-				for value in &included {
-					qs.push(&format!("{id}[]"), Some(value));
+			FilterValue::Select { id, value } => {
+				if id == "status" && !value.is_empty() {
+					status = Some(value);
 				}
-				for value in &excluded {
-					qs.push(&format!("{id}_excluded[]"), Some(value));
+			}
+			FilterValue::MultiSelect { id, included, .. } => {
+				let param = match id.as_str() {
+					"categories" | "genres" | "genre[]" => "genre[]",
+					"types" | "type" | "type[]" => "type[]",
+					_ => continue,
+				};
+				for value in &included {
+					qs.push(param, Some(value));
 				}
 			}
 			_ => {}
 		}
 	}
 
-	qs.push("ctgcon", Some(&ctgcon));
-	qs.push("tagcon", Some(&tagcon));
-	qs.push("totalchapter", Some(&totalchapter));
-	qs.push("ratcon", Some(&ratcon));
-	qs.push("rating", Some(&rating));
-	qs.push("status", Some(&status));
-	qs.push("sort", Some(&sort));
-	qs.push("page", Some(&page.to_string()));
-	format!("{BASE_URL}/search-adv?{qs}")
+	if let Some(order) = order {
+		qs.push("order", Some(&order));
+	}
+	if let Some(status) = status {
+		qs.push("status", Some(&status));
+	}
+
+	let path = if query.is_some() {
+		if page > 1 {
+			format!("{BASE_URL}/page/{page}/")
+		} else {
+			format!("{BASE_URL}/")
+		}
+	} else {
+		if page > 1 {
+			qs.push("page", Some(&page.to_string()));
+		}
+		format!("{BASE_URL}/novel/")
+	};
+
+	if qs.is_empty() {
+		path
+	} else {
+		format!("{path}?{qs}")
+	}
 }
 
-/// Fetches every tag the site knows about. Passing no search term returns the
-/// full list, which the site's own autocomplete pages through.
-pub fn fetch_tags() -> Result<Vec<Tag>> {
-	let mut response = Request::get(format!("{BASE_URL}/ajax/getTags"))?.send()?;
-	Ok(response.get_json::<TagsResponse>()?.data)
+pub fn parse_deep_link_target(url: &str) -> Option<DeepLinkTarget> {
+	let without_scheme = url
+		.strip_prefix("https://")
+		.or_else(|| url.strip_prefix("http://"))
+		.unwrap_or(url);
+	let (host, rest) = without_scheme
+		.split_once('/')
+		.unwrap_or((without_scheme, ""));
+	let host = host.split(':').next().unwrap_or(host);
+	if host != "lightnovelworld.net" && host != "www.lightnovelworld.net" {
+		return None;
+	}
+
+	let path = rest.split(['?', '#']).next().unwrap_or(rest);
+	let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+
+	match segments.as_slice() {
+		["novel", slug] if !slug.is_empty() => Some(DeepLinkTarget::Manga((*slug).to_string())),
+		[slug] if slug.contains("-chapter-") => Some(DeepLinkTarget::Chapter {
+			manga_key: None,
+			chapter_key: (*slug).to_string(),
+		}),
+		["novel", slug, chapter] if !slug.is_empty() && chapter.contains("-chapter-") => {
+			Some(DeepLinkTarget::Chapter {
+				manga_key: Some((*slug).to_string()),
+				chapter_key: (*chapter).to_string(),
+			})
+		}
+		_ => None,
+	}
 }
 
-pub fn build_search_url(query: &str, page: i32) -> String {
-	let mut qs = QueryParameters::new();
-	qs.push("keyword", Some(query));
-	qs.push("type", Some("title"));
-	qs.push("page", Some(&page.to_string()));
-	format!("{BASE_URL}/search?{qs}")
-}
-
-pub fn parse_novel_and_chapter(url: &str) -> Option<(String, Option<String>)> {
+fn parse_novel_key_from_url(url: &str) -> Option<String> {
 	let path = url
-		.rsplit("novelfire.net")
-		.next()
-		.unwrap_or(url)
 		.split(['?', '#'])
 		.next()
-		.unwrap_or("")
-		.trim_start_matches('/')
+		.unwrap_or(url)
 		.trim_end_matches('/');
-	let mut parts = path.split('/');
-	if parts.next()? != "book" {
-		return None;
+	let mut parts = path.rsplit('/');
+	let slug = parts.next()?;
+	let parent = parts.next()?;
+	if parent == "novel" && !slug.is_empty() {
+		Some(slug.to_string())
+	} else {
+		None
 	}
-	let slug = parts.next()?.to_string();
-	if slug.is_empty() {
-		return None;
-	}
-	let chapter_key = parts
+}
+
+fn parse_chapter_key_from_url(url: &str) -> Option<String> {
+	let path = url
+		.split(['?', '#'])
 		.next()
-		.filter(|seg| !seg.is_empty() && *seg != "chapters")
-		.map(|s| s.to_string());
-	Some((slug, chapter_key))
+		.unwrap_or(url)
+		.trim_end_matches('/');
+	let slug = path.rsplit('/').next()?;
+	if slug.is_empty() {
+		None
+	} else {
+		Some(slug.to_string())
+	}
+}
+
+/// Resolves a root-level chapter URL's slug to its novel's WP category slug.
+pub fn resolve_chapter_manga_key(chapter_key: &str) -> Result<Option<String>> {
+	let mut qs = QueryParameters::new();
+	qs.push("slug", Some(chapter_key));
+	qs.push("_fields", Some("categories"));
+	let url = format!("{BASE_URL}/wp-json/wp/v2/posts?{qs}");
+	let posts: Vec<WpPostCategories> = Request::get(&url)?.send()?.get_json_owned()?;
+	let Some(post) = posts.into_iter().next() else {
+		return Ok(None);
+	};
+	let Some(&category_id) = post.categories.first() else {
+		return Ok(None);
+	};
+	let url = format!("{BASE_URL}/wp-json/wp/v2/categories/{category_id}?_fields=slug");
+	let category: WpCategory = Request::get(&url)?.send()?.get_json_owned()?;
+	Ok(Some(category.slug))
 }
 
 pub fn content_rating_from_tags(tags: &[String]) -> ContentRating {
@@ -170,19 +230,22 @@ pub fn content_rating_from_tags(tags: &[String]) -> ContentRating {
 }
 
 fn parse_list_item(item: &Element) -> Option<Manga> {
-	let a = item.select_first("a")?;
-	let href = a.attr("abs:href")?;
-	let (key, _) = parse_novel_and_chapter(&href)?;
-	// listing pages carry the title as an attribute, advanced search results
-	// only have the heading
-	let title = a.attr("title").or_else(|| {
-		item.select_first("h4.novel-title")
-			.and_then(|el| el.text())
-			.map(|text| text.trim().into())
-	})?;
-	let cover = item
-		.select_first("img")
-		.and_then(|img| img.attr("abs:data-src").or_else(|| img.attr("abs:src")));
+	let link = item
+		.select_first("h2 a[href]")
+		.or_else(|| item.select_first("h2 a"))?;
+	let href = link.attr("abs:href").or_else(|| link.attr("href"))?;
+	let key = parse_novel_key_from_url(&href)?;
+	let title = link
+		.text()
+		.map(|text| text.trim().to_string())
+		.filter(|text| !text.is_empty())
+		.or_else(|| link.attr("title"))?;
+	let cover = item.select_first(".mdthumb img").and_then(|img| {
+		img.attr("abs:src")
+			.or_else(|| img.attr("abs:data-src"))
+			.or_else(|| img.attr("src"))
+			.or_else(|| img.attr("data-src"))
+	});
 	Some(Manga {
 		key,
 		title,
@@ -193,131 +256,224 @@ fn parse_list_item(item: &Element) -> Option<Manga> {
 }
 
 pub fn parse_list_results(html: &Document) -> (Vec<Manga>, bool) {
-	let Some(items) = html.select("ul.novel-list li") else {
+	let Some(items) = html.select(".listupd article.maindet") else {
 		return (Vec::new(), false);
 	};
 	let entries = items
 		.into_iter()
 		.filter_map(|item| parse_list_item(&item))
 		.collect();
-	// every paginated page on the site links the next one
-	let has_next_page = html.select_first("a[rel=next]").is_some();
+	let has_next_page = html.select_first("a.next.page-numbers").is_some()
+		|| html.select_first(".hpage a.r").is_some()
+		|| html.select_first("a[rel=next]").is_some();
 	(entries, has_next_page)
 }
 
-fn parse_status(info: &Element) -> MangaStatus {
-	let Some(spans) = info.select(".header-stats span") else {
+fn parse_status(html: &Document) -> MangaStatus {
+	let Some(status) = html
+		.select_first(".sertostat span")
+		.and_then(|el| el.text())
+	else {
 		return MangaStatus::Unknown;
 	};
-	for span in spans {
-		let is_status_row = span
-			.select_first("small")
-			.and_then(|el| el.text())
-			.is_some_and(|t| t.trim() == "Status");
-		if is_status_row {
-			let value = span
-				.select_first("strong")
-				.and_then(|el| el.text())
-				.unwrap_or_default();
-			return match value.trim() {
-				"Ongoing" => MangaStatus::Ongoing,
-				"Completed" => MangaStatus::Completed,
-				_ => MangaStatus::Unknown,
-			};
-		}
+	match status.trim().to_ascii_lowercase().as_str() {
+		"ongoing" => MangaStatus::Ongoing,
+		"completed" => MangaStatus::Completed,
+		"hiatus" => MangaStatus::Hiatus,
+		"cancelled" | "canceled" | "dropped" => MangaStatus::Cancelled,
+		_ => MangaStatus::Unknown,
 	}
-	MangaStatus::Unknown
 }
 
 pub fn fill_manga_details(html: &Document, mut manga: Manga) -> Result<Manga> {
-	let Some(info) = html.select_first("div.novel-info") else {
+	let Some(info) = html.select_first(".sertoinfo") else {
 		bail!("novel info not found");
 	};
-	let Some(title) = info.select_first(".novel-title").and_then(|el| el.text()) else {
+	let Some(title) = info.select_first(".entry-title").and_then(|el| el.text()) else {
 		bail!("title not found");
 	};
-	manga.title = title;
+	let title = title.trim();
+	if title.is_empty() {
+		bail!("title not found");
+	}
+	manga.title = title.to_string();
 
-	manga.authors = info.select("div.author a span").map(|authors| {
-		authors
-			.filter_map(|el| el.text())
-			.map(|t| t.trim().to_string())
-			.collect::<Vec<_>>()
-	});
-
-	manga.tags = info.select("div.categories ul li").map(|tags| {
-		tags.filter_map(|el| el.text())
-			.map(|t| t.trim().to_string())
-			.collect::<Vec<_>>()
-	});
-	manga.content_rating = manga
-		.tags
-		.as_deref()
-		.map(content_rating_from_tags)
-		.unwrap_or(ContentRating::Unknown);
-
-	manga.status = parse_status(&info);
-
-	manga.description = html
-		.select_first("#info div.summary div.content")
-		.and_then(|el| el.text())
-		.map(|text| text.trim().replace("Show More", "").trim().to_string())
-		.map(|desc| match html.select("#info .tags ul li") {
-			Some(tags) => {
-				let tag_text = tags
-					.filter_map(|el| el.text())
-					.map(|t| t.trim().to_string())
-					.collect::<Vec<_>>()
-					.join(", ");
-				if tag_text.is_empty() {
-					desc
-				} else {
-					format!("{desc}\n\nTags: {tag_text}")
+	let mut authors = Vec::new();
+	if let Some(rows) = html.select(".sertoauth .serl") {
+		for row in rows {
+			let is_author = row
+				.select_first(".sername")
+				.and_then(|el| el.text())
+				.is_some_and(|name| name.trim().eq_ignore_ascii_case("Author"));
+			if !is_author {
+				continue;
+			}
+			let Some(value) = row.select_first(".serval") else {
+				continue;
+			};
+			if let Some(links) = value.select("a") {
+				for link in links {
+					if let Some(text) = link.text() {
+						let text = text.trim();
+						if !text.is_empty() {
+							authors.push(text.to_string());
+						}
+					}
+				}
+			} else if let Some(text) = value.text() {
+				let text = text.trim();
+				if !text.is_empty() {
+					authors.push(text.to_string());
 				}
 			}
-			None => desc,
-		});
+		}
+	}
+	if !authors.is_empty() {
+		manga.authors = Some(authors);
+	}
 
-	manga.cover = html
-		.select_first("div.fixed-img .cover img")
-		.and_then(|img| img.attr("abs:src").or_else(|| img.attr("abs:data-src")));
+	let tags: Vec<String> = html
+		.select(".sertogenre a")
+		.map(|tags| {
+			tags.filter_map(|el| el.text())
+				.map(|text| text.trim().to_string())
+				.filter(|text| !text.is_empty())
+				.collect()
+		})
+		.unwrap_or_default();
+	if !tags.is_empty() {
+		manga.content_rating = content_rating_from_tags(&tags);
+		manga.tags = Some(tags);
+	} else {
+		manga.content_rating = ContentRating::Unknown;
+	}
+
+	manga.status = parse_status(html);
+
+	manga.description = html
+		.select_first(".sersys")
+		.and_then(|el| el.text())
+		.map(|text| {
+			let text = text.trim();
+			let text = text.strip_prefix("Synopsis").unwrap_or(text);
+			text.trim_start_matches(':')
+				.trim()
+				.replace("Show More", "")
+				.trim()
+				.to_string()
+		})
+		.filter(|text| !text.is_empty());
+
+	manga.cover = html.select_first(".sertothumb img").and_then(|img| {
+		img.attr("abs:src")
+			.or_else(|| img.attr("abs:data-src"))
+			.or_else(|| img.attr("src"))
+			.or_else(|| img.attr("data-src"))
+	});
 
 	manga.url = Some(build_novel_url(&manga.key));
 
 	Ok(manga)
 }
 
-fn chapter_from_item(item: &Element) -> Option<Chapter> {
-	let a = item.select_first("a")?;
-	let href = a.attr("abs:href")?;
-	let (_, chapter_key) = parse_novel_and_chapter(&href)?;
-	let chapter_key = chapter_key?;
-	let chapter_number = a
-		.select_first(".chapter-no")
-		.and_then(|el| el.text())
-		.and_then(|t| t.trim().parse::<f32>().ok());
-	let mut title = a
-		.select_first(".chapter-title")
-		.and_then(|el| el.text())
-		.map(|t| t.trim().to_string())
-		.unwrap_or_default();
-	if let Some(n) = chapter_number {
-		title = match title.strip_prefix(&format!("Chapter {n}")) {
-			Some(rest) => rest
-				.trim()
-				.strip_prefix(':')
-				.or_else(|| rest.trim().strip_prefix('-'))
-				.map_or_else(|| rest.trim().to_string(), |t| t.trim().to_string()),
-			None => title,
-		};
+fn parse_chapter_number(text: &str) -> Option<f32> {
+	let text = text.trim();
+	let rest = if let Some(pos) = text.find("Ch.") {
+		&text[pos + 3..]
+	} else {
+		let pos = text.find("Chapter")?;
+		&text[pos + 7..]
+	};
+	let rest = rest.trim_start();
+	let end = rest
+		.find(|c: char| !(c.is_ascii_digit() || c == '.'))
+		.unwrap_or(rest.len());
+	if end == 0 {
+		return None;
 	}
+	let number = rest[..end].trim_end_matches('.');
+	number.parse::<f32>().ok()
+}
+
+fn strip_words_marker(title: &str) -> &str {
+	let title = title.trim_end();
+	if let Some(open) = title.rfind('[') {
+		let suffix = &title[open..];
+		if suffix.ends_with(']')
+			&& suffix.contains("words")
+			&& (suffix.contains("...") || suffix.contains('…'))
+		{
+			return title[..open].trim_end();
+		}
+	}
+	title
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+	let head = text.get(..prefix.len())?;
+	if head.eq_ignore_ascii_case(prefix) {
+		text.get(prefix.len()..)
+	} else {
+		None
+	}
+}
+
+fn strip_chapter_number_prefix(title: &str, number: f32) -> String {
+	let title = title.trim();
+	let num = format!("{number}");
+	let candidates = [format!("Chapter {num}"), format!("Ch. {num}"), num];
+	for prefix in &candidates {
+		if let Some(rest) = strip_prefix_ignore_case(title, prefix) {
+			let accepted = match rest.chars().next() {
+				None => true,
+				Some(c) => c.is_whitespace() || matches!(c, ':' | '-' | '.' | '–' | '—'),
+			};
+			if accepted {
+				return rest
+					.trim_start_matches(|c: char| {
+						c.is_whitespace() || matches!(c, ':' | '-' | '.' | '–' | '—')
+					})
+					.trim()
+					.to_string();
+			}
+		}
+	}
+	title.to_string()
+}
+
+fn clean_chapter_title(title: &str, chapter_number: Option<f32>) -> String {
+	let title = strip_words_marker(title.trim());
+	let title = if let Some(number) = chapter_number {
+		strip_chapter_number_prefix(title, number)
+	} else {
+		title.trim().to_string()
+	};
+	title.trim().to_string()
+}
+
+fn chapter_from_item(item: &Element) -> Option<Chapter> {
+	let link = item.select_first("a[href]")?;
+	let href = link.attr("abs:href").or_else(|| link.attr("href"))?;
+	let key = parse_chapter_key_from_url(&href)?;
+	let chapter_number = item
+		.select_first(".epl-num")
+		.and_then(|el| el.text())
+		.and_then(|text| parse_chapter_number(&text));
+	let raw_title = item
+		.select_first(".epl-title")
+		.and_then(|el| el.text())
+		.unwrap_or_default();
+	let title = clean_chapter_title(&raw_title, chapter_number);
 	let title = (!title.is_empty()).then_some(title);
-	let date_uploaded = a
-		.select_first(".chapter-update")
-		.and_then(|el| el.attr("datetime"))
-		.and_then(|dt| parse_date(dt, "yyyy-MM-dd HH:mm:ss"));
+	let date_uploaded = item
+		.select_first(".epl-date")
+		.and_then(|el| el.text())
+		.and_then(|text| {
+			let text = format!("{} 00:00", text.trim());
+			parse_date(text, "MMMM d, yyyy HH:mm")
+		});
 	Some(Chapter {
-		key: chapter_key,
+		key,
 		title,
 		chapter_number,
 		date_uploaded,
@@ -326,34 +482,35 @@ fn chapter_from_item(item: &Element) -> Option<Chapter> {
 	})
 }
 
-fn extract_chapters(html: &Document) -> Vec<Chapter> {
-	html.select("ul.chapter-list li")
+pub fn fetch_chapters(html: &Document) -> Vec<Chapter> {
+	let Some(items) = html.select(".eplister ul li") else {
+		return Vec::new();
+	};
+	items
 		.into_iter()
-		.flatten()
 		.filter_map(|item| chapter_from_item(&item))
 		.collect()
 }
 
-fn last_page_number(html: &Document) -> i32 {
-	html.select("ul.pagination li")
-		.into_iter()
-		.flatten()
-		.filter_map(|li| li.text().and_then(|t| t.trim().parse::<i32>().ok()))
-		.max()
-		.unwrap_or(1)
+pub fn fetch_chapter_rendered(chapter_key: &str) -> Result<String> {
+	let mut qs = QueryParameters::new();
+	qs.push("slug", Some(chapter_key));
+	qs.push("_fields", Some("content"));
+	let url = format!("{BASE_URL}/wp-json/wp/v2/posts?{qs}");
+	let posts: Vec<WpPostContent> = Request::get(&url)?.send()?.get_json_owned()?;
+	let Some(post) = posts.into_iter().next() else {
+		bail!("chapter not found");
+	};
+	Ok(post.content.rendered)
 }
 
-pub fn fetch_all_chapters(first_page: &Document, manga_key: &str) -> Result<Vec<Chapter>> {
-	let last_page = last_page_number(first_page);
-	let mut chapters = extract_chapters(first_page);
-	if last_page > 1 {
-		for page in 2..=last_page {
-			let url = format!("{}&page={page}", build_chapter_list_url(manga_key));
-			let html = request_html(&url)?;
-			chapters.extend(extract_chapters(&html));
-		}
-	}
-	Ok(chapters)
+fn is_words_marker(text: &str) -> bool {
+	let text = text.trim();
+	text.starts_with('[')
+		&& text.ends_with(']')
+		&& text.contains("words")
+		&& (text.contains("...") || text.contains('…'))
+		&& text.len() <= 48
 }
 
 fn convert_element_to_markdown(element: &Element, output: &mut String) {
@@ -449,17 +606,36 @@ fn convert_tag_to_markdown(element: &Element, output: &mut String) {
 	}
 }
 
-pub fn extract_chapter_text(html: &Document) -> Result<String> {
-	let Some(container) = html.select_first("#content") else {
+pub fn extract_chapter_text(rendered: &str) -> Result<String> {
+	let html = Html::parse_fragment(rendered)?;
+	let Some(container) = html
+		.select_first("div.novel-content")
+		.or_else(|| html.select_first("#arrticle"))
+	else {
 		bail!("chapter content not found");
 	};
-	if let Some(divs) = container.select("div") {
-		divs.for_each(Element::remove);
+	if let Some(elements) = container.select("script, style") {
+		elements.for_each(Element::remove);
+	}
+	if let Some(paragraphs) = container.select("p") {
+		for paragraph in paragraphs {
+			if paragraph.text().is_some_and(|text| is_words_marker(&text)) {
+				paragraph.remove();
+			}
+		}
 	}
 	let mut text = String::new();
 	convert_element_to_markdown(&container, &mut text);
-	let text = text.replace("****", "");
-	if text.trim().is_empty() {
+	let mut cleaned = String::new();
+	for line in text.lines() {
+		if is_words_marker(line) {
+			continue;
+		}
+		cleaned.push_str(line);
+		cleaned.push('\n');
+	}
+	let text = cleaned.trim().to_string();
+	if text.is_empty() {
 		bail!("chapter text not found");
 	}
 	Ok(text)

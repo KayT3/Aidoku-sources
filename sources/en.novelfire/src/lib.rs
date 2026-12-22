@@ -1,8 +1,8 @@
 #![no_std]
 use aidoku::{
-	Chapter, DeepLinkHandler, DeepLinkResult, DynamicFilters, Filter, FilterKind, FilterValue,
-	Listing, ListingProvider, Manga, MangaPageResult, Page, PageContent, Result, Source,
-	alloc::{String, Vec, string::ToString, vec},
+	Chapter, DeepLinkHandler, DeepLinkResult, FilterValue, Listing, ListingProvider, Manga,
+	MangaPageResult, Page, PageContent, Result, Source,
+	alloc::{String, Vec, vec},
 	imports::std::send_partial_result,
 	prelude::*,
 };
@@ -10,12 +10,12 @@ use aidoku::{
 mod helpers;
 
 use helpers::{
-	build_adv_search_url, build_chapter_list_url, build_chapter_url, build_listing_url,
-	build_novel_url, build_search_url, extract_chapter_text, fetch_all_chapters, fetch_tags,
-	fill_manga_details, parse_list_results, parse_novel_and_chapter, request_html,
+	DeepLinkTarget, build_listing_url, build_novel_url, build_search_url, extract_chapter_text,
+	fetch_chapter_rendered, fetch_chapters, fill_manga_details, parse_deep_link_target,
+	parse_list_results, request_html, resolve_chapter_manga_key,
 };
 
-pub const BASE_URL: &str = "https://novelfire.net";
+pub const BASE_URL: &str = "https://lightnovelworld.net";
 
 struct NovelFire;
 
@@ -30,11 +30,7 @@ impl Source for NovelFire {
 		page: i32,
 		filters: Vec<FilterValue>,
 	) -> Result<MangaPageResult> {
-		// the site can search by title or filter, but not both at once
-		let url = match query.filter(|query| !query.is_empty()) {
-			Some(query) => build_search_url(&query, page),
-			None => build_adv_search_url(filters, page),
-		};
+		let url = build_search_url(query.as_deref(), filters, page);
 		let html = request_html(&url)?;
 		let (entries, has_next_page) = parse_list_results(&html);
 		Ok(MangaPageResult {
@@ -49,28 +45,26 @@ impl Source for NovelFire {
 		needs_details: bool,
 		needs_chapters: bool,
 	) -> Result<Manga> {
-		if needs_details {
+		if needs_details || needs_chapters {
 			let url = build_novel_url(&manga.key);
 			let html = request_html(&url)?;
-			manga = fill_manga_details(&html, manga)?;
-			if needs_chapters {
-				send_partial_result(&manga);
+			if needs_details {
+				manga = fill_manga_details(&html, manga)?;
+				if needs_chapters {
+					send_partial_result(&manga);
+				}
 			}
-		}
-
-		if needs_chapters {
-			let url = build_chapter_list_url(&manga.key);
-			let html = request_html(&url)?;
-			manga.chapters = Some(fetch_all_chapters(&html, &manga.key)?);
+			if needs_chapters {
+				manga.chapters = Some(fetch_chapters(&html));
+			}
 		}
 
 		Ok(manga)
 	}
 
-	fn get_page_list(&self, manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
-		let url = build_chapter_url(&manga.key, &chapter.key);
-		let html = request_html(&url)?;
-		let text = extract_chapter_text(&html)?;
+	fn get_page_list(&self, _manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
+		let rendered = fetch_chapter_rendered(&chapter.key)?;
+		let text = extract_chapter_text(&rendered)?;
 		Ok(vec![Page {
 			content: PageContent::text(text),
 			..Default::default()
@@ -80,11 +74,7 @@ impl Source for NovelFire {
 
 impl ListingProvider for NovelFire {
 	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
-		let sort = match listing.id.as_str() {
-			"latest" => "latest-release",
-			_ => "popular",
-		};
-		let url = build_listing_url(sort, "all", page);
+		let url = build_listing_url(listing.id.as_str(), page);
 		let html = request_html(&url)?;
 		let (entries, has_next_page) = parse_list_results(&html);
 		Ok(MangaPageResult {
@@ -94,53 +84,42 @@ impl ListingProvider for NovelFire {
 	}
 }
 
-impl DynamicFilters for NovelFire {
-	/// The site has over a thousand tags, served by an autocomplete endpoint
-	/// rather than rendered into the search page, so they're fetched live.
-	fn get_dynamic_filters(&self) -> Result<Vec<Filter>> {
-		let tags = fetch_tags()?;
-		let (options, ids) = tags
-			.into_iter()
-			.map(|tag| (tag.name.into(), tag.id.to_string().into()))
-			.unzip();
-		Ok(vec![Filter {
-			id: "tags".into(),
-			title: Some("Tags".into()),
-			hide_from_header: None,
-			kind: FilterKind::MultiSelect {
-				is_genre: false,
-				can_exclude: true,
-				uses_tag_style: true,
-				options,
-				ids: Some(ids),
-				default_included: None,
-				default_excluded: None,
-			},
-		}])
-	}
-}
-
 impl DeepLinkHandler for NovelFire {
 	fn handle_deep_link(&self, url: String) -> Result<Option<DeepLinkResult>> {
-		let Some((slug, chapter_key)) = parse_novel_and_chapter(&url) else {
+		let Some(target) = parse_deep_link_target(&url) else {
 			return Ok(None);
 		};
-		if let Some(key) = chapter_key {
-			Ok(Some(DeepLinkResult::Chapter {
-				manga_key: slug,
-				key,
-			}))
-		} else {
-			Ok(Some(DeepLinkResult::Manga { key: slug }))
+		match target {
+			DeepLinkTarget::Manga(key) => Ok(Some(DeepLinkResult::Manga { key })),
+			DeepLinkTarget::Chapter {
+				manga_key: Some(manga_key),
+				chapter_key,
+			} => Ok(Some(DeepLinkResult::Chapter {
+				manga_key,
+				key: chapter_key,
+			})),
+			DeepLinkTarget::Chapter {
+				manga_key: None,
+				chapter_key,
+			} => {
+				let Some(manga_key) = resolve_chapter_manga_key(&chapter_key)? else {
+					return Ok(None);
+				};
+				Ok(Some(DeepLinkResult::Chapter {
+					manga_key,
+					key: chapter_key,
+				}))
+			}
 		}
 	}
 }
 
-register_source!(NovelFire, ListingProvider, DynamicFilters, DeepLinkHandler);
+register_source!(NovelFire, ListingProvider, DeepLinkHandler);
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use aidoku::FilterValue;
 	use aidoku_test::aidoku_test;
 
 	#[aidoku_test]
@@ -162,17 +141,15 @@ mod tests {
 	#[aidoku_test]
 	fn advanced_search_filters_by_genre() {
 		let source = NovelFire;
-		// Yaoi, which no unfiltered listing would be full of
 		let filters = vec![FilterValue::MultiSelect {
 			id: "categories".into(),
-			included: vec!["14".into()],
+			included: vec!["yaoi".into()],
 			excluded: Vec::new(),
 		}];
 		let result = source
 			.get_search_manga_list(None, 1, filters)
 			.expect("filtered search failed");
 		assert!(!result.entries.is_empty(), "expected filtered results");
-		assert!(result.has_next_page, "expected more than one page");
 
 		let unfiltered = source
 			.get_search_manga_list(None, 1, Vec::new())
@@ -184,36 +161,48 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn advanced_search_filters_by_tag() {
+	fn advanced_search_filters_by_type_and_status() {
 		let source = NovelFire;
-		// tag ids come from the dynamic filter, 95 is Cultivation
-		let filters = vec![FilterValue::MultiSelect {
-			id: "tags".into(),
-			included: vec!["95".into()],
-			excluded: Vec::new(),
-		}];
+		let filters = vec![
+			FilterValue::Select {
+				id: "status".into(),
+				value: "completed".into(),
+			},
+			FilterValue::MultiSelect {
+				id: "types".into(),
+				included: vec!["web-novel-jp".into()],
+				excluded: Vec::new(),
+			},
+		];
 		let result = source
 			.get_search_manga_list(None, 1, filters)
-			.expect("tag search failed");
-		assert!(!result.entries.is_empty(), "expected tagged results");
+			.expect("filtered search failed");
+		assert!(!result.entries.is_empty(), "expected filtered results");
+		assert!(
+			result.entries.iter().any(|m| m.key == "evil-god-average"),
+			"expected a known completed Japanese web novel"
+		);
 	}
 
 	#[aidoku_test]
-	fn dynamic_tag_filter_is_populated() {
+	fn advanced_search_sorts_by_filter() {
 		let source = NovelFire;
-		let filters = source
-			.get_dynamic_filters()
-			.expect("failed to fetch dynamic filters");
-		assert_eq!(filters.len(), 1);
-		match &filters[0].kind {
-			FilterKind::MultiSelect { options, ids, .. } => {
-				let ids = ids.as_ref().expect("tag filter is missing ids");
-				assert_eq!(options.len(), ids.len());
-				assert!(options.len() > 1000, "expected the full tag list");
-				assert!(ids.iter().all(|id| id.parse::<i32>().is_ok()));
-			}
-			_ => panic!("expected a multi-select filter"),
-		}
+		let filters = vec![FilterValue::Sort {
+			id: "sort".into(),
+			index: 5,
+			ascending: false,
+		}];
+		let sorted = source
+			.get_search_manga_list(None, 1, filters)
+			.expect("sorted search failed");
+		let default = source
+			.get_search_manga_list(None, 1, Vec::new())
+			.expect("unfiltered search failed");
+		assert!(!sorted.entries.is_empty(), "expected sorted results");
+		assert_ne!(
+			sorted.entries[0].key, default.entries[0].key,
+			"sort filter doesn't appear to have been applied"
+		);
 	}
 
 	#[aidoku_test]
@@ -241,7 +230,7 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn series_detail_has_chapters() {
+	fn series_detail_has_all_chapters() {
 		let source = NovelFire;
 		let manga = Manga {
 			key: "shadow-slave".into(),
@@ -251,11 +240,85 @@ mod tests {
 			.get_manga_update(manga, true, true)
 			.expect("get_manga_update failed");
 		assert!(manga.title.to_ascii_lowercase().contains("shadow slave"));
+		let authors = manga.authors.as_deref().unwrap_or_default();
+		assert_eq!(authors.len(), 1);
+		assert_eq!(authors[0], "Guiltythree");
+		assert_eq!(manga.status, aidoku::MangaStatus::Ongoing);
+		assert!(
+			manga
+				.tags
+				.as_ref()
+				.is_some_and(|tags| tags.iter().any(|tag| tag == "Fantasy")),
+			"expected genres to be parsed"
+		);
+		assert!(
+			manga
+				.description
+				.as_deref()
+				.is_some_and(|text| text.contains("Growing up in poverty")),
+			"expected synopsis to be parsed"
+		);
+		assert!(
+			manga
+				.cover
+				.as_deref()
+				.is_some_and(|cover| cover.starts_with("https://")),
+			"expected cover to be parsed"
+		);
+		assert_eq!(
+			manga.url.as_deref(),
+			Some("https://lightnovelworld.net/novel/shadow-slave/")
+		);
 		let chapters = manga.chapters.expect("no chapters returned");
 		assert!(
-			chapters.len() > 100,
-			"expected a substantial chapter list, got {}",
+			chapters.len() >= 3276,
+			"expected the full chapter list, got {}",
 			chapters.len()
+		);
+		assert_eq!(chapters[0].key, "shadow-slave-chapter-3276");
+		assert_eq!(
+			chapters[0].title.as_deref(),
+			Some("The empire strikes back")
+		);
+		assert_eq!(chapters[0].chapter_number, Some(3276.0));
+		assert_eq!(
+			chapters.last().map(|chapter| chapter.key.as_str()),
+			Some("shadow-slave-chapter-1")
+		);
+		let first_number = chapters
+			.first()
+			.and_then(|chapter| chapter.chapter_number)
+			.unwrap_or_default();
+		let last_number = chapters
+			.last()
+			.and_then(|chapter| chapter.chapter_number)
+			.unwrap_or_default();
+		assert!(
+			first_number > last_number,
+			"expected newest chapters first, got {first_number} before {last_number}"
+		);
+		assert!(
+			chapters[0].date_uploaded.is_some(),
+			"expected chapter date to be parsed"
+		);
+	}
+
+	#[aidoku_test]
+	fn chapter_titles_remove_generated_prefix_and_words_marker() {
+		let source = NovelFire;
+		let manga = Manga {
+			key: "the-extras-progression".into(),
+			..Default::default()
+		};
+		let manga = source
+			.get_manga_update(manga, false, true)
+			.expect("get_manga_update failed");
+		let chapters = manga.chapters.expect("no chapters returned");
+		assert_eq!(chapters.len(), 73);
+		assert_eq!(chapters[0].title.as_deref(), Some("Seralyn’s Hetrodox [1]"));
+		assert_eq!(
+			chapters.last().and_then(|chapter| chapter.title.as_deref()),
+			Some("Prologue: Third-Wheel")
 		);
 	}
 
@@ -267,7 +330,7 @@ mod tests {
 			..Default::default()
 		};
 		let chapter = Chapter {
-			key: "chapter-1".into(),
+			key: "shadow-slave-chapter-1".into(),
 			..Default::default()
 		};
 		let pages = source
@@ -284,10 +347,35 @@ mod tests {
 	}
 
 	#[aidoku_test]
+	fn newer_chapter_skips_words_marker() {
+		let source = NovelFire;
+		let manga = Manga {
+			key: "shadow-slave".into(),
+			..Default::default()
+		};
+		let chapter = Chapter {
+			key: "shadow-slave-chapter-3276".into(),
+			..Default::default()
+		};
+		let pages = source
+			.get_page_list(manga, chapter)
+			.expect("get_page_list failed");
+		assert_eq!(pages.len(), 1);
+		match &pages[0].content {
+			PageContent::Text(text) => {
+				assert!(text.len() > 500, "expected chapter text to be substantial");
+				assert!(!text.contains("[ … words ]"));
+				assert!(!text.contains("[ ... words ]"));
+			}
+			_ => panic!("expected PageContent::Text"),
+		}
+	}
+
+	#[aidoku_test]
 	fn deep_link_resolves_series() {
 		let source = NovelFire;
 		let result = source
-			.handle_deep_link("https://novelfire.net/book/shadow-slave".into())
+			.handle_deep_link("https://lightnovelworld.net/novel/shadow-slave/".into())
 			.expect("deep link failed")
 			.expect("expected Some(DeepLinkResult)");
 		match result {
@@ -300,13 +388,32 @@ mod tests {
 	fn deep_link_resolves_chapter() {
 		let source = NovelFire;
 		let result = source
-			.handle_deep_link("https://novelfire.net/book/shadow-slave/chapter-1".into())
+			.handle_deep_link("https://lightnovelworld.net/shadow-slave-chapter-1/".into())
 			.expect("deep link failed")
 			.expect("expected Some(DeepLinkResult)");
 		match result {
 			DeepLinkResult::Chapter { manga_key, key } => {
 				assert_eq!(manga_key, "shadow-slave");
-				assert_eq!(key, "chapter-1");
+				assert_eq!(key, "shadow-slave-chapter-1");
+			}
+			_ => panic!("expected Chapter deep link"),
+		}
+	}
+
+	#[aidoku_test]
+	fn deep_link_resolves_chapter_with_different_prefix() {
+		let source = NovelFire;
+		let result = source
+			.handle_deep_link(
+				"https://lightnovelworld.net/barbarian-s-adventure-in-a-fantasy-world-chapter-50/"
+					.into(),
+			)
+			.expect("deep link failed")
+			.expect("expected Some(DeepLinkResult)");
+		match result {
+			DeepLinkResult::Chapter { manga_key, key } => {
+				assert_eq!(manga_key, "barbarians-adventure-in-a-fantasy-world");
+				assert_eq!(key, "barbarian-s-adventure-in-a-fantasy-world-chapter-50");
 			}
 			_ => panic!("expected Chapter deep link"),
 		}

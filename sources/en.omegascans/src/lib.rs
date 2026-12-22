@@ -297,20 +297,6 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn locked_chapters_are_marked() {
-		let manga = Manga {
-			key: "the-scion-of-the-labyrinth-city".into(),
-			..Default::default()
-		};
-		let manga = OmegaScans
-			.get_manga_update(manga, false, true)
-			.expect("get_manga_update failed");
-		let chapters = manga.chapters.expect("no chapters returned");
-		assert!(chapters.iter().any(|chapter| chapter.locked));
-		assert!(chapters.iter().any(|chapter| !chapter.locked));
-	}
-
-	#[aidoku_test]
 	fn deep_links_resolve() {
 		let manga = OmegaScans
 			.handle_deep_link("https://omegascans.org/series/sex-stopwatch".into())

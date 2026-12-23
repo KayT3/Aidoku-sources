@@ -1,0 +1,209 @@
+[
+	{
+		"type": "sort",
+		"id": "sort",
+		"title": "Sort",
+		"canAscend": false,
+		"options": [
+			"Last Updated",
+			"Recently Added",
+			"Top (Most Viewed)",
+			"Popular This Week",
+			"Top Rated",
+			"Most Chapters"
+		],
+		"default": {
+			"index": 3,
+			"ascending": false
+		}
+	},
+	{
+		"type": "select",
+		"id": "status",
+		"title": "Status",
+		"options": [
+			"All",
+			"Ongoing",
+			"Completed"
+		],
+		"ids": [
+			"all",
+			"ongoing",
+			"completed"
+		],
+		"default": "all"
+	},
+	{
+		"type": "select",
+		"id": "language",
+		"title": "Language",
+		"options": [
+			"All",
+			"English",
+			"Chinese",
+			"Japanese",
+			"Korean"
+		],
+		"ids": [
+			"ALL",
+			"EN",
+			"CN",
+			"JP",
+			"KR"
+		],
+		"default": "ALL"
+	},
+	{
+		"type": "multi-select",
+		"id": "genres",
+		"title": "Genres",
+		"isGenre": true,
+		"canExclude": true,
+		"options": [
+			"Action",
+			"Adult",
+			"Adventure",
+			"Comedy",
+			"Drama",
+			"Eastern",
+			"Ecchi",
+			"Fan-fiction",
+			"Fantasy",
+			"Game",
+			"Gender bender",
+			"General",
+			"Harem",
+			"Historical",
+			"Horror",
+			"Isekai",
+			"Josei",
+			"Lgbt+",
+			"Litrpg",
+			"Magic",
+			"Magical realism",
+			"Martial arts",
+			"Mature",
+			"Mecha",
+			"Military",
+			"Movies",
+			"Mystery",
+			"Psychological",
+			"Realistic",
+			"Reincarnation",
+			"Romance",
+			"School life",
+			"Sci-fi",
+			"Seinen",
+			"Shoujo",
+			"Shoujo ai",
+			"Shounen",
+			"Shounen ai",
+			"Slice of life",
+			"Smut",
+			"Sports",
+			"Supernatural",
+			"System",
+			"Thriller",
+			"Tragedy",
+			"Urban",
+			"Wuxia",
+			"Xianxia",
+			"Xuanhuan",
+			"Yaoi",
+			"Yuri"
+		],
+		"ids": [
+			"ACTION",
+			"ADULT",
+			"ADVENTURE",
+			"COMEDY",
+			"DRAMA",
+			"EASTERN",
+			"ECCHI",
+			"FAN-FICTION",
+			"FANTASY",
+			"GAME",
+			"GENDER BENDER",
+			"GENERAL",
+			"HAREM",
+			"HISTORICAL",
+			"HORROR",
+			"ISEKAI",
+			"JOSEI",
+			"LGBT+",
+			"LITRPG",
+			"MAGIC",
+			"MAGICAL REALISM",
+			"MARTIAL ARTS",
+			"MATURE",
+			"MECHA",
+			"MILITARY",
+			"MOVIES",
+			"MYSTERY",
+			"PSYCHOLOGICAL",
+			"REALISTIC",
+			"REINCARNATION",
+			"ROMANCE",
+			"SCHOOL LIFE",
+			"SCI-FI",
+			"SEINEN",
+			"SHOUJO",
+			"SHOUJO AI",
+			"SHOUNEN",
+			"SHOUNEN AI",
+			"SLICE OF LIFE",
+			"SMUT",
+			"SPORTS",
+			"SUPERNATURAL",
+			"SYSTEM",
+			"THRILLER",
+			"TRAGEDY",
+			"URBAN",
+			"WUXIA",
+			"XIANXIA",
+			"XUANHUAN",
+			"YAOI",
+			"YURI"
+		]
+	},
+	{
+		"type": "text",
+		"id": "author",
+		"title": "Author",
+		"placeholder": "Guiltythree"
+	},
+	{
+		"type": "text",
+		"id": "author_exclude",
+		"title": "Exclude Author",
+		"placeholder": "Young Master Yan"
+	},
+	{
+		"type": "range",
+		"id": "chapters",
+		"title": "Chapters",
+		"min": 0,
+		"decimal": false
+	},
+	{
+		"type": "range",
+		"id": "year",
+		"title": "Year",
+		"min": 1900,
+		"decimal": false
+	},
+	{
+		"type": "select",
+		"id": "genre_mode",
+		"title": "Genre Mode",
+		"options": [
+			"Match All",
+			"Match Any"
+		],
+		"ids": [
+			"AND",
+			"OR"
+		],
+		"default": "AND"
+	}
+]

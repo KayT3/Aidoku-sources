@@ -303,6 +303,98 @@ mod tests {
 		}
 	}
 
+	fn raises_watermark(text: &str) -> bool {
+		let normalized: String = text
+			.chars()
+			.filter(|c| {
+				!matches!(
+					c,
+					'\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}'
+				)
+			})
+			.map(|c| match c {
+				'о' | 'О' => 'o',
+				'е' | 'Е' => 'e',
+				'р' | 'Р' => 'p',
+				'с' | 'С' => 'c',
+				_ => c,
+			})
+			.collect::<String>()
+			.to_ascii_lowercase();
+		normalized.contains("novelping")
+			|| normalized.contains("novel ping")
+			|| [
+				"new chapters come out",
+				"enjoying the story",
+				"read on at",
+				"read the latest chapters",
+				"this chapter is updated",
+				"this chapter was copied",
+				"this chapter was taken",
+				"the source of this chapter",
+				"this story is hosted",
+				"visit novelping",
+				"you are reading on",
+				"get faster updates",
+				"follow the newest chapters",
+				"find the original chapter",
+				"read this novel at",
+			]
+			.iter()
+			.any(|phrase| normalized.contains(phrase))
+	}
+
+	#[aidoku_test]
+	fn page_list_strips_hidden_watermarks_without_dropping_story() {
+		let source = NovelPing;
+		let chapters = [
+			(
+				"chapter-290-judgement-day",
+				"Changing Star's words brought the room to dead silence.",
+				"A few moments later, they entered the Bright Castle.",
+			),
+			(
+				"chapter-2310-fear-the-truth",
+				"I'm going crazy.",
+				"He was fairly certain that he had been sucked into the Death Game.",
+			),
+			(
+				"chapter-2859-second-circle",
+				"Night was descending on the desert once again.",
+				"They had to hurry and conquer Hell.",
+			),
+			(
+				"chapter-3281-marching-legions",
+				"The world shook, in peril of being torn apart",
+				"Let me show you the strength of the cursed children you have left behind",
+			),
+		];
+		for (key, first, last) in chapters {
+			let manga = Manga {
+				key: "shadow-slave".into(),
+				..Default::default()
+			};
+			let chapter = Chapter {
+				key: key.into(),
+				..Default::default()
+			};
+			let pages = source
+				.get_page_list(manga, chapter)
+				.unwrap_or_else(|_| panic!("{key}: get_page_list failed"));
+			assert_eq!(pages.len(), 1, "{key}: expected one page");
+			let PageContent::Text(text) = &pages[0].content else {
+				panic!("{key}: expected PageContent::Text");
+			};
+			assert!(!raises_watermark(text), "{key}: watermark leaked into text");
+			assert!(text.contains(first), "{key}: missing opening story text");
+			assert!(text.contains(last), "{key}: missing closing story text");
+			assert!(
+				text.matches("\n\n").count() >= 20,
+				"{key}: story paragraphs appear to be missing"
+			);
+		}
+	}
+
 	#[aidoku_test]
 	fn deep_links_resolve_series_and_chapter() {
 		let source = NovelPing;

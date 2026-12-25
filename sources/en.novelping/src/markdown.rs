@@ -194,7 +194,53 @@ fn write_blockquote(element: &Element, writer: &mut MarkdownWriter) {
 	writer.ensure_block_break();
 }
 
+fn style_hides_element(style: &str) -> bool {
+	style.split(';').any(|declaration| {
+		let Some((property, value)) = declaration.split_once(':') else {
+			return false;
+		};
+		let property = property.trim();
+		let value = value.split('!').next().unwrap_or(value).trim();
+		(property.eq_ignore_ascii_case("display") && value.eq_ignore_ascii_case("none"))
+			|| (property.eq_ignore_ascii_case("visibility")
+				&& (value.eq_ignore_ascii_case("hidden") || value.eq_ignore_ascii_case("collapse")))
+	})
+}
+
+fn class_hides_element(class: &str) -> bool {
+	class.split_whitespace().any(|class| {
+		matches!(
+			class.to_ascii_lowercase().as_str(),
+			"hidden" | "d-none" | "hide" | "sr-only" | "visually-hidden" | "screen-reader-text"
+		)
+	})
+}
+
+/// Hidden elements are used by sites to inject watermarks and ads into
+/// chapter text, so they must not be converted to markdown.
+fn is_hidden(element: &Element) -> bool {
+	if element.has_attr("hidden")
+		|| element
+			.attr("aria-hidden")
+			.is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+	{
+		return true;
+	}
+	if element
+		.attr("style")
+		.is_some_and(|style| style_hides_element(&style))
+	{
+		return true;
+	}
+	element
+		.attr("class")
+		.is_some_and(|class| class_hides_element(&class))
+}
+
 fn write_element(element: &Element, writer: &mut MarkdownWriter) {
+	if is_hidden(element) {
+		return;
+	}
 	let tag = element.tag_name().unwrap_or_default();
 	match tag.as_str() {
 		"script" | "style" | "noscript" | "template" | "head" | "title" | "meta" | "link"
@@ -353,5 +399,20 @@ mod tests {
 			Some("One\n\nTwo & [link](https://example.com/page).")
 		);
 		assert_eq!(html_to_markdown(" <p>&nbsp;</p> "), None);
+	}
+
+	#[aidoku_test]
+	fn drops_hidden_elements() {
+		let html = r#"
+			<p>Before<span hidden=""> New chapters come out on nоvelping.com first.</span> after.</p>
+			<p>Para<span style="display: none"> Enjoying the story? Read on at novelping.com.</span>graph</p>
+			<p>Keep <span aria-hidden="true">hidden aria</span>this<span style="visibility:hidden">secret</span><span class="hidden">class</span>.</p>
+			<p style="color: red">Visible <span style="DISPLAY : NONE !important">ad</span>text.</p>
+			<p hidden="false">Hidden paragraph</p>
+		"#;
+		assert_eq!(
+			html_to_markdown(html).as_deref(),
+			Some("Before after.\n\nParagraph\n\nKeep this.\n\nVisible text.")
+		);
 	}
 }
